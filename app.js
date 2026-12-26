@@ -294,8 +294,9 @@ function viewDist() {
 }
 
 function viewRests() {
+    // ترتيب الراحات عنده خانته لوحده في التطبيق (restOrder) — مش ترتيب الكشف.
     const rows = [...state.team]
-        .sort((a, b) => (a.waitNo || 0) - (b.waitNo || 0))
+        .sort((a, b) => ((a.restOrder || a.sheet || 0) - (b.restOrder || b.sheet || 0)))
         .map(member => `<div class="row${member.id === state.who ? ' me' : ''}"><span class="name">${member.name}</span><span class="crane">مسك ${member.waitNo ?? 0}</span></div>`)
         .join('');
     return `<section class="section">
