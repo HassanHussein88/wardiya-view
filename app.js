@@ -9,6 +9,8 @@ import {
     onSnapshot,
 } from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js';
 import { getMessaging, getToken, isSupported } from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-messaging.js';
+import { getAuth, signInAnonymously, onAuthStateChanged } from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js';
+import { getDoc, setDoc, updateDoc, serverTimestamp } from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js';
 import { firebaseConfig } from './firebase-config.js';
 
 const VAPID_PUBLIC = 'BO2cF3LMgaG3Qled4tvLGgRoYb6l4PI9kcURipQQBuqWok6slQDsIcamUlcNSLImdUZZBkdg-KUOrg-n0NpJ9rg';
@@ -42,6 +44,10 @@ const state = {
     note: '',
     push: '',
     pushTried: false,
+    gate: 'checking',
+    gateError: '',
+    code: '',
+    uid: '',
     online: typeof navigator !== 'undefined' ? navigator.onLine : true,
 };
 
@@ -88,6 +94,56 @@ function cranesOf(day, memberId) {
     if (!raw) return [];
     if (Array.isArray(raw)) return raw.filter(Boolean);
     return typeof raw === 'string' && raw ? [raw] : [];
+}
+
+/* ---------------- كود الفريق: بيتسجل على المتصفح مرة واحدة، والمشاهدة بس ---------------- */
+
+function codeScreen() {
+    return `<section class="section">
+        <h2>دخول المشاهدة</h2>
+        <p class="hint">اكتب كود الفريق اللي حسن اداه لك. بيتسجل على المتصفح ده مرة واحدة، وبعدها بتشوف بس — مفيش أي تعديل من هنا.</p>
+        <div class="card"><input id="gatecode" type="text" autocomplete="off" autocapitalize="characters" placeholder="كود الفريق" value="${state.code || ''}" /></div>
+        ${state.gateError ? `<p class="hint">${state.gateError}</p>` : ''}
+        <p class="hint"><button class="primary" id="gatego">دخول</button></p>
+    </section>`;
+}
+
+async function submitCode() {
+    const code = String(state.code || '').trim().toUpperCase();
+    if (code.length < 6) { state.gateError = 'الكود قصير.'; render(); return; }
+    state.gateError = '';
+    render();
+    try {
+        const gateSnap = await getDoc(doc(db, 'gate', 'team'));
+        const right = gateSnap.exists() ? String(gateSnap.data().code || '').trim().toUpperCase() : '';
+        if (!right || code !== right) { state.gateError = 'الكود مش صح.'; render(); return; }
+        await setDoc(doc(db, 'devices', state.uid), { code: right, memberId: '', at: serverTimestamp() });
+        state.gate = 'ready';
+        state.code = '';
+        subscribe();
+        render();
+    } catch (error) {
+        state.gateError = 'مامشيش: ' + ((error && error.code) || 'جرّب تاني');
+        render();
+    }
+}
+
+async function openGate() {
+    const auth = getAuth();
+    onAuthStateChanged(auth, async user => {
+        if (!user) {
+            try { await signInAnonymously(auth); } catch (error) { state.gate = 'error'; state.gateError = 'مفيش نت.'; render(); }
+            return;
+        }
+        state.uid = user.uid;
+        try {
+            const dev = await getDoc(doc(db, 'devices', user.uid));
+            if (dev.exists()) { state.gate = 'ready'; subscribe(); } else { state.gate = 'needCode'; }
+        } catch (error) {
+            state.gate = 'needCode';
+        }
+        render();
+    });
 }
 
 /* ---------------- القراءة ---------------- */
@@ -208,6 +264,15 @@ function render() {
     }
     if (state.error) {
         appEl.innerHTML = `${header()}<p class="empty">مشكلة في القراءة: ${state.error}</p>`;
+        wire();
+        return;
+    }
+    if (state.gate === 'checking' || state.gate === 'error') {
+        appEl.innerHTML = `${header()}<p class="empty">${state.gateError || 'بنتأكد من المتصفح…'}</p>`;
+        return;
+    }
+    if (state.gate === 'needCode') {
+        appEl.innerHTML = `${header()}${codeScreen()}`;
         wire();
         return;
     }
@@ -418,6 +483,9 @@ function wire() {
     on('next', 'click', () => { state.date = shiftDate(state.date, 1); render(); });
     on('today', 'click', () => { state.date = todayKey(); render(); });
     on('switchwho', 'click', () => setWho(''));
+    on('gatego', 'click', () => submitCode());
+    const gateInput = document.getElementById('gatecode');
+    if (gateInput) gateInput.addEventListener('input', event => { state.code = event.target.value; });
     on('share', 'click', () => shareText());
     on('copy', 'click', () => copyText(distributionText()));
     appEl.querySelectorAll('[data-who]').forEach(button => {
@@ -445,7 +513,7 @@ if (state.configured) {
     db = initializeFirestore(firebase, {
         localCache: persistentLocalCache({ tabManager: persistentMultipleTabManager() }),
     });
-    subscribe();
+    openGate();
 } else {
     render();
 }
